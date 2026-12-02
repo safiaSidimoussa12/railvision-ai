@@ -1,0 +1,7 @@
+.env
+__pycache__/
+*.pt
+storage/*/*
+!storage/*/.gitkeep
+.pytest_cache/
+.venvrail/
