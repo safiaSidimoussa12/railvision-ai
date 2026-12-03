@@ -11,13 +11,11 @@ from PySide6.QtWidgets import (QAbstractItemView, QCheckBox, QComboBox, QDoubleS
 
 from app.ui.qt_utils import rgb_to_qimage, thumbnail_pixmap
 from app.ui.state import AppState
+from app.utils.drawing import color_for
 from app.utils.image_io import InvalidImageError, load_image_rgb
 
-_PALETTE = ["#FF5252", "#FFB300", "#00E676", "#40C4FF", "#E040FB", "#FF6E40", "#B2FF59", "#18FFFF"]
-
-
-def _color(class_id: int) -> QColor:
-    return QColor(_PALETTE[class_id % len(_PALETTE)])
+def _color(class_name: str) -> QColor:
+    return QColor(color_for(class_name))
 
 
 class ImageViewer(QGraphicsView):
@@ -51,10 +49,10 @@ class ImageViewer(QGraphicsView):
         for idx, d in items:
             x1, y1, x2, y2 = d.bbox_xyxy
             r = QGraphicsRectItem(x1, y1, x2 - x1, y2 - y1)
-            pen = QPen(_color(d.class_id), 2); pen.setCosmetic(True); r.setPen(pen)
+            pen = QPen(_color(d.class_name), 2); pen.setCosmetic(True); r.setPen(pen)
             r.setData(0, idx); r.setZValue(2)
             lbl = QGraphicsSimpleTextItem(f"{d.class_name} {d.confidence:.2f}", r)
-            lbl.setBrush(QBrush(_color(d.class_id)))
+            lbl.setBrush(QBrush(_color(d.class_name)))
             lbl.setFlag(QGraphicsSimpleTextItem.GraphicsItemFlag.ItemIgnoresTransformations)
             lbl.setPos(x1, y1)
             self._scene.addItem(r); self._boxes[idx] = r
@@ -200,3 +198,4 @@ class ResultsPage(QWidget):
         for row in range(self.table.rowCount()):
             if self.table.item(row, 0).data(Qt.ItemDataRole.UserRole) == idx:
                 self.table.selectRow(row); return
+

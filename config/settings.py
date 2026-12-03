@@ -35,5 +35,19 @@ class Settings:
         return {}
 
 
+def load_env_file(path: str | Path = ".env") -> None:
+    """Minimal .env loader (KEY=VALUE lines). Never overrides variables already set."""
+    p = Path(path)
+    if not p.is_file():
+        return
+    for line in p.read_text(encoding="utf-8").splitlines():
+        line = line.strip()
+        if not line or line.startswith("#") or "=" not in line:
+            continue
+        k, v = line.split("=", 1)
+        os.environ.setdefault(k.strip(), v.strip().strip('"').strip("'"))
+
+
 def get_settings() -> Settings:
+    load_env_file()
     return Settings()

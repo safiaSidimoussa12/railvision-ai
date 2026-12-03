@@ -63,3 +63,32 @@ def test_results_viewer_selection_link(window, qapp, tmp_path):
     assert rp.table.rowCount() == 1 and rp.table.item(0, 4).text() == "not configured"
     rp.view_mode.setCurrentText("Original")
     assert not rp.viewer._boxes[0].isVisible()
+
+
+def test_history_page_without_database_is_disabled(window):
+    hp = window.history_page
+    assert not hp.table.isEnabled() and "unavailable" in hp.banner.text().lower()
+
+
+def test_history_page_with_database(qapp, tmp_path):
+    from sqlalchemy import create_engine
+    from sqlalchemy.pool import StaticPool
+    from app.services.history_service import HistoryService
+    from app.services.inspection_service import InspectionService
+    from app.services.storage_service import StorageService
+    from backend.database.models import Base
+    from backend.database.session import init_session_factory
+    engine = create_engine("sqlite://", poolclass=StaticPool, connect_args={"check_same_thread": False})
+    Base.metadata.create_all(engine); sf = init_session_factory(engine)
+    storage = StorageService(tmp_path / "st")
+    isvc, hsvc = InspectionService(sf, storage), HistoryService(sf, storage)
+    p = _img(tmp_path / "h.png")
+    det = DetectionResult(True, [Detection(0, "crack", 0.9, (5, 5, 30, 30))], "original", "")
+    isvc.persist([InspectionResult(p, (80, 60), None, det)])
+    pipe = InspectionPipelineService(None, MockDefectDetectionService())
+    w = MainWindow(AppState(pipe, Settings(), [], isvc, hsvc))
+    assert w.history_page.table.rowCount() == 1 and w.history_page.table.item(0, 4).text() == "crack"
+    w.history_page.table.selectRow(0); w.history_page._open()
+    assert w.stack.currentIndex() == 1 and w.results_page.table.rowCount() == 1
+    w.close()
+

@@ -1,6 +1,6 @@
 # RailVision AI: Desktop Inspection App
 
-Status: **Phase 1 (foundation)**. AI layer, backend API and tests are done. The PySide6 UI is Phase 2.
+Status: **Phase 2a**. AI layer, backend API, UI shell + New Inspection + Results pages (session-only, not persisted yet).
 
 ## Layout
 - `app/ai/`: framework-independent AI layer (interfaces, mock, YOLO, pipeline, factory). No Qt imports.
@@ -16,11 +16,19 @@ Status: **Phase 1 (foundation)**. AI layer, backend API and tests are done. The 
 - `severity` is nullable and comes only from a configured class->severity map. Confidence is never used as severity.
 - Detections (`defects`) and human work (`maintenance_records`) are separate tables.
 
+## Database (PostgreSQL)
+    psql -U postgres
+    CREATE USER railvision WITH PASSWORD 'your-password';
+    CREATE DATABASE railvision OWNER railvision;
+Copy `.env.example` to `.env`, set `RAIL_DATABASE_URL` and `RAIL_JWT_SECRET`, then run `alembic upgrade head`.
+The desktop app starts without a database (inspection works, nothing is saved).
+
 ## Run
     pip install -r requirements.txt
     pytest
     uvicorn --factory backend.main:create_app   # needs RAIL_DATABASE_URL, RAIL_JWT_SECRET
 
-## Not done yet
+## Not done yet (old list, see chat)
 Alembic migrations, first-admin bootstrap script, PySide6 UI (6 pages), QThread workers, history/report services,
 maintenance and statistics endpoints, PDF/CSV export, Windows startup test.
+

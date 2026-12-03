@@ -1,8 +1,9 @@
 from __future__ import annotations
 
-from PySide6.QtWidgets import (QApplication, QFrame, QHBoxLayout, QLabel, QMainWindow, QPushButton, QStackedWidget,
+from PySide6.QtWidgets import (QApplication, QFrame, QHBoxLayout, QLabel, QMainWindow, QMessageBox, QPushButton, QStackedWidget,
                                QVBoxLayout, QWidget)
 
+from app.ui.pages.history import HistoryPage
 from app.ui.pages.new_inspection import NewInspectionPage
 from app.ui.pages.results import ResultsPage
 from app.ui.state import AppState
@@ -18,10 +19,13 @@ class MainWindow(QMainWindow):
         self.resize(min(1360, avail.width() - 40), min(820, avail.height() - 60))
         self.new_inspection_page = NewInspectionPage(state)
         self.results_page = ResultsPage(state)
+        self.history_page = HistoryPage(state)
+        self.history_page.open_requested.connect(self._open_from_history)
         self.new_inspection_page.inspection_finished.connect(lambda: self._go(1))
 
         self.stack = QStackedWidget()
-        self._pages = [("New Inspection", self.new_inspection_page), ("Inspection Results", self.results_page)]
+        self._pages = [("New Inspection", self.new_inspection_page), ("Inspection Results", self.results_page),
+                       ("Detection History", self.history_page)]
         side = QFrame(); side.setObjectName("sidebar"); side.setFixedWidth(210)
         sl = QVBoxLayout(side); sl.setContentsMargins(0, 0, 0, 0); sl.setSpacing(0)
         brand = QLabel("RailVision AI"); brand.setObjectName("brand"); sl.addWidget(brand)
@@ -47,6 +51,13 @@ class MainWindow(QMainWindow):
         self.chip.setText("Detection model " + ("✓" if p.detection.is_model_available() else "✗ (not loaded)"))
         self.chip.setToolTip("\n".join(state.warnings) or "Model loaded")
         self._apply_theme(); self._go(0)
+
+    def _open_from_history(self, inspection_id: int):
+        try:
+            result = self.state.history_service.get_result(inspection_id)
+        except Exception as exc:
+            QMessageBox.critical(self, "Cannot open inspection", str(exc)); return
+        self.state.set_results([result]); self._go(1)
 
     def _go(self, i: int):
         self.stack.setCurrentIndex(i); self._nav[i].setChecked(True); self.title.setText(self._pages[i][0])

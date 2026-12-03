@@ -4,11 +4,9 @@ from pathlib import Path
 
 from PySide6.QtCore import QSize, Qt, Signal
 from PySide6.QtGui import QIcon, QPixmap
-from PySide6.QtWidgets import (QComboBox, QFrame, QScrollArea, QDoubleSpinBox, QFileDialog, QFormLayout, QGroupBox, QHBoxLayout, QLabel,
-                               QListWidget, QListWidgetItem, QMessageBox, QPlainTextEdit, QProgressBar, QPushButton,
-                               QVBoxLayout, QWidget)
+from PySide6.QtWidgets import (QFileDialog, QHBoxLayout, QLabel, QListWidget, QListWidgetItem, QMessageBox,
+                               QPushButton, QVBoxLayout, QWidget)
 
-from app.ai.interfaces import InferenceParams
 from app.ui.qt_utils import image_info, thumbnail_pixmap
 from app.ui.state import AppState
 from app.utils.image_io import ALLOWED_EXTENSIONS, InvalidImageError, validate_image_path
@@ -25,6 +23,8 @@ class NewInspectionPage(QWidget):
         self.setObjectName("page")
         self.state, self._worker = state, None
         self._paths: list[str] = []
+        self._failures: list[str] = []
+        self._summary = None
 
         # --- left: image selection
         self.list = QListWidget(); self.list.setIconSize(QSize(56, 56))
@@ -38,48 +38,24 @@ class NewInspectionPage(QWidget):
             row.addWidget(b)
         left = QVBoxLayout(); left.addLayout(row); left.addWidget(self.list, 1)
 
-        # --- right: preview, params, progress
-        self.preview = QLabel("Select an image to preview"); self.preview.setMinimumHeight(220)
-        self.preview.setAlignment(Qt.AlignmentFlag.AlignCenter); self.preview.setObjectName("card")
-        self.info = QLabel(""); self.info.setObjectName("muted")
-
-        self.conf = QDoubleSpinBox(); self.conf.setRange(0.01, 1.0); self.conf.setSingleStep(0.05)
-        self.conf.setValue(state.settings.confidence)
-        self.imgsz = QComboBox(); self.imgsz.addItems(["224", "320", "416", "640", "960", "1280"])
-        self.imgsz.setCurrentText(str(state.settings.image_size))
-        form = QFormLayout()
-        form.addRow("Confidence threshold", self.conf)
-        form.addRow("Image size", self.imgsz)
-        params_box = QGroupBox("Inference parameters"); params_box.setLayout(form)
-
-        self.banner = QLabel(); self.banner.setObjectName("banner"); self.banner.setWordWrap(True)
-        self._refresh_banner()
-
-        self.bar = QProgressBar(); self.bar.setValue(0)
-        self.lbl_image = QLabel("Idle")
-        self.lbl_det = QLabel("Detection: —")
-        self.lbl_count = QLabel("Processed: 0 / 0")
-        self.log = QPlainTextEdit(); self.log.setReadOnly(True); self.log.setMaximumHeight(90)
-        self.log.setPlaceholderText("Errors and messages appear here")
-        pbox = QGroupBox("Progress"); pl = QVBoxLayout(pbox)
-        for w in (self.lbl_image, self.bar, self.lbl_det, self.lbl_count, self.log):
-            pl.addWidget(w)
-
+        # --- right: actions, preview, one-line status
         self.btn_start = QPushButton("Start inspection"); self.btn_start.setObjectName("primary")
         self.btn_start.clicked.connect(self.start_inspection)
         self.btn_cancel = QPushButton("Cancel"); self.btn_cancel.setEnabled(False)
         self.btn_cancel.clicked.connect(self._cancel)
         brow = QHBoxLayout(); brow.addWidget(self.btn_start, 1); brow.addWidget(self.btn_cancel)
 
-        # Scrollable content; Start/Cancel stay fixed below so they are always visible.
-        content = QWidget(); content.setObjectName("page")
-        cl = QVBoxLayout(content); cl.setContentsMargins(0, 0, 8, 0)
-        for w in (self.banner, self.preview, self.info, params_box, pbox):
-            cl.addWidget(w)
-        cl.addStretch(1)
-        scroll = QScrollArea(); scroll.setWidgetResizable(True); scroll.setFrameShape(QFrame.Shape.NoFrame)
-        scroll.setWidget(content)
-        right = QVBoxLayout(); right.addLayout(brow); right.addWidget(scroll, 1)  # buttons on top, always visible
+        self.banner = QLabel(); self.banner.setObjectName("banner"); self.banner.setWordWrap(True)
+        self._refresh_banner()
+        self.preview = QLabel("Select an image to preview"); self.preview.setMinimumHeight(260)
+        self.preview.setAlignment(Qt.AlignmentFlag.AlignCenter); self.preview.setObjectName("card")
+        self.info = QLabel(""); self.info.setObjectName("muted")
+        self.status = QLabel("Ready"); self.status.setWordWrap(True)
+
+        right = QVBoxLayout(); right.addLayout(brow)
+        for w in (self.banner, self.preview, self.info, self.status):
+            right.addWidget(w)
+        right.addStretch(1)
 
         root = QHBoxLayout(self); root.setContentsMargins(16, 16, 16, 16); root.setSpacing(16)
         root.addLayout(left, 4); root.addLayout(right, 5)
@@ -141,7 +117,7 @@ class NewInspectionPage(QWidget):
         running = self._worker is not None and self._worker.isRunning()
         self.btn_start.setEnabled(bool(self._paths) and not running)
         self.btn_cancel.setEnabled(running)
-        for b in (self.btn_add, self.btn_remove, self.btn_clear, self.conf, self.imgsz):
+        for b in (self.btn_add, self.btn_remove, self.btn_clear):
             b.setEnabled(not running)
 
     def _refresh_banner(self):
@@ -152,48 +128,54 @@ class NewInspectionPage(QWidget):
         else:
             self.banner.hide()
 
-    # ---- inspection
+    # ---- inspection (inference parameters come from settings / environment variables)
     def start_inspection(self):
         if not self._paths or (self._worker and self._worker.isRunning()):
             return
-        pl = self.state.pipeline
-        pl.params = InferenceParams(self.conf.value(), int(self.imgsz.currentText()), pl.params.iou, pl.params.device)
-        self.log.clear(); self.bar.setMaximum(len(self._paths)); self.bar.setValue(0)
-        self.lbl_count.setText(f"Processed: 0 / {len(self._paths)}")
-        self._worker = InspectionWorker(pl, self._paths, self)
+        self._failures = []
+        self.status.setText(f"Starting… (0/{len(self._paths)})")
+        self._summary = None
+        persist = self.state.inspection_service.persist if self.state.inspection_service else None
+        self._worker = InspectionWorker(self.state.pipeline, self._paths, persist, self)
         self._worker.progress.connect(self._on_progress)
+        self._worker.persisted.connect(lambda s: setattr(self, "_summary", s))
         self._worker.completed.connect(self._on_completed)
         self._worker.failed.connect(self._on_failed)
         self._worker.start(); self._update_buttons()
 
     def _cancel(self):
         if self._worker:
-            self._worker.cancel(); self.lbl_image.setText("Cancelling after the current image…")
+            self._worker.cancel(); self.status.setText("Cancelling after the current image…")
 
     def _on_progress(self, e):
-        total = e.total
-        self.lbl_image.setText(f"{e.image}  ({e.index + 1}/{total})")
-        det_mock = "" if self.state.pipeline.detection.is_model_available() else " (mock, no model)"
-        if e.stage == "loading":
-            self.lbl_det.setText("Detection: waiting")
-        elif e.stage == "detection":
-            self.lbl_det.setText("Detection: running" + det_mock)
-        elif e.stage == "done":
-            self.lbl_det.setText("Detection: done" + det_mock)
-            self.bar.setValue(e.index + 1); self.lbl_count.setText(f"Processed: {e.index + 1} / {total}")
-        elif e.stage == "failed":
-            self.log.appendPlainText(f"[{e.image}] {e.message}")
-            self.bar.setValue(e.index + 1); self.lbl_count.setText(f"Processed: {e.index + 1} / {total}")
+        if e.stage == "failed":
+            self._failures.append(f"{e.image}: {e.message}")
+        elif e.stage != "done":
+            self.status.setText(f"Processing {e.index + 1}/{e.total}: {e.image}")
 
     def _on_completed(self, results):
-        cancelled = self._worker.was_cancelled
-        self.lbl_image.setText("Cancelled" if cancelled else "Finished")
+        n_fail = len(self._failures)
+        label = "Cancelled" if self._worker.was_cancelled else "Finished"
+        msg = f"{label}: {len(results) - n_fail} image(s) processed" + (f", {n_fail} failed" if n_fail else "")
+        s = self._summary
+        if self.state.inspection_service is None:
+            msg += f". NOT saved: {self.state.db_error or 'database unavailable'}"
+        elif s is not None:
+            msg += f". Saved to history: {s.saved}"
+            if not self.state.pipeline.detection.is_model_available():
+                msg += " (nothing saved: detection model not loaded)"
+        self.status.setText(msg)
         self._update_buttons()
+        problems = self._failures + (s.errors if s else [])
+        if problems:
+            QMessageBox.warning(self, "Problems during inspection", "\n".join(problems))
+        if s is not None and s.saved:
+            self.state.history_changed.emit()
         if results:
             self.state.set_results(results)
             self.inspection_finished.emit()
 
     def _on_failed(self, msg):
-        self.lbl_image.setText("Failed"); self.log.appendPlainText(f"Unexpected error: {msg}")
+        self.status.setText("Failed")
         self._update_buttons()
         QMessageBox.critical(self, "Inspection failed", msg)
